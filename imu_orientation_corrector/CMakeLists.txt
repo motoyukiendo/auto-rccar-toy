@@ -11,9 +11,11 @@ find_package(ament_cmake REQUIRED)
 # further dependencies manually.
 # find_package(<dependency> REQUIRED)
 find_package(rclcpp REQUIRED)
+find_package(tf2 REQUIRED)
 find_package(tf2_ros REQUIRED)
-find_package(sensor_msgs REQUIRED)
 find_package(tf2_geometry_msgs REQUIRED)
+find_package(sensor_msgs REQUIRED)
+find_package(geometry_msgs REQUIRED)
 
 include_directories(include)
 
@@ -21,7 +23,7 @@ add_executable(imu_orientation_corrector
   src/imu_orientation_corrector_main.cpp
   src/imu_orientation_corrector.cpp
 )
-ament_target_dependencies(imu_orientation_corrector rclcpp tf2_ros sensor_msgs tf2_geometry_msgs)
+ament_target_dependencies(imu_orientation_corrector rclcpp tf2 tf2_ros tf2_geometry_msgs sensor_msgs geometry_msgs)
 
 install(TARGETS
   imu_orientation_corrector

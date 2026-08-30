@@ -16,6 +16,8 @@ find_package(tf2_ros REQUIRED)
 find_package(tf2_geometry_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
+find_package(geometry_msgs REQUIRED)
+find_package(rcl_interfaces REQUIRED)
 
 include_directories(include)
 
@@ -23,7 +25,7 @@ add_executable(odometry_frame_remap
   src/odometry_frame_remap_main.cpp
   src/odometry_frame_remap.cpp
 )
-ament_target_dependencies(odometry_frame_remap rclcpp tf2 tf2_ros tf2_geometry_msgs std_msgs nav_msgs)
+ament_target_dependencies(odometry_frame_remap rclcpp tf2 tf2_ros tf2_geometry_msgs std_msgs nav_msgs geometry_msgs rcl_interfaces)
 
 install(TARGETS
   odometry_frame_remap

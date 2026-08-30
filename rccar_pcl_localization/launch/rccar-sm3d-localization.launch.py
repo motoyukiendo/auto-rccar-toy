@@ -2,23 +2,22 @@ import os
 import yaml
 import math
 
-from ament_index_python.packages import get_package_share_directory
-
 import launch.actions
 import launch.events
 
-import launch_ros.actions
 import launch_ros.events
 
 from launch import LaunchDescription
 from launch.actions import OpaqueFunction
 from launch.actions import DeclareLaunchArgument
+from launch.conditions import IfCondition, UnlessCondition
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import LifecycleNode
-from launch.conditions import IfCondition, UnlessCondition
 from launch_ros.actions import Node
 
 import lifecycle_msgs.msg
+
+from ament_index_python.packages import get_package_share_directory
 
 
 def launch_setup(context):
@@ -35,11 +34,11 @@ def launch_setup(context):
         math.cos( initial_pose_rpy[2] / 2.0 ),
     ]
 
-    pcl_localization = launch_ros.actions.LifecycleNode(
-        name='pcl_localization',
+    lidar_localization = LifecycleNode(
+        name='lidar_localization',
         namespace='',
-        package='pcl_localization_ros2',
-        executable='pcl_localization_node',
+        package='lidar_localization_ros2',
+        executable='lidar_localization_node',
         parameters=[
             os.path.join(get_package_share_directory("rccar_pcl_localization"), 'config', 'rccar_pcl_localization.yaml'),
             { 'use_sim_time': use_sim_time },
@@ -55,11 +54,11 @@ def launch_setup(context):
             },
         ],
         remappings=[
-            ('/velodyne_points','/lidar/points_raw_PointCloud2'),
-            # ('/velodyne_points','/cloud_registered'),
-            # ('/velodyne_points','/lidar/velodyne_points'),
+            ('/cloud', '/lidar/points_raw_PointCloud2'),
+            # ('/twist', '/twist'),
             # ('/imu', '/camera/imu'),
             ('/imu', '/bno055/imu'),
+            # ('/odom', '/odom'),
             ('/map', '/map/cloud_target'),
             ('/initial_map', '/map/cloud'),
             ('/pcl_pose', '/pose/scan_matching')
@@ -73,19 +72,19 @@ def launch_setup(context):
 
     to_inactive = launch.actions.EmitEvent(
         event=launch_ros.events.lifecycle.ChangeState(
-            lifecycle_node_matcher=launch.events.matches_action(pcl_localization),
+            lifecycle_node_matcher=launch.events.matches_action(lidar_localization),
             transition_id=lifecycle_msgs.msg.Transition.TRANSITION_CONFIGURE,
         )
     )
 
     from_unconfigured_to_inactive = launch.actions.RegisterEventHandler(
         launch_ros.event_handlers.OnStateTransition(
-            target_lifecycle_node=pcl_localization,
+            target_lifecycle_node=lidar_localization,
             goal_state='unconfigured',
             entities=[
                 launch.actions.LogInfo(msg="-- Unconfigured --"),
                 launch.actions.EmitEvent(event=launch_ros.events.lifecycle.ChangeState(
-                    lifecycle_node_matcher=launch.events.matches_action(pcl_localization),
+                    lifecycle_node_matcher=launch.events.matches_action(lidar_localization),
                     transition_id=lifecycle_msgs.msg.Transition.TRANSITION_CONFIGURE,
                 )),
             ],
@@ -94,13 +93,13 @@ def launch_setup(context):
 
     from_inactive_to_active = launch.actions.RegisterEventHandler(
         launch_ros.event_handlers.OnStateTransition(
-            target_lifecycle_node=pcl_localization,
-            start_state = 'configuring',
+            target_lifecycle_node=lidar_localization,
+            start_state='configuring',
             goal_state='inactive',
             entities=[
                 launch.actions.LogInfo(msg="-- Inactive --"),
                 launch.actions.EmitEvent(event=launch_ros.events.lifecycle.ChangeState(
-                    lifecycle_node_matcher=launch.events.matches_action(pcl_localization),
+                    lifecycle_node_matcher=launch.events.matches_action(lidar_localization),
                     transition_id=lifecycle_msgs.msg.Transition.TRANSITION_ACTIVATE,
                 )),
             ],
@@ -182,7 +181,7 @@ def launch_setup(context):
 
     launch_actions.append(from_unconfigured_to_inactive)
     launch_actions.append(from_inactive_to_active)
-    launch_actions.append(pcl_localization)
+    launch_actions.append(lidar_localization)
     launch_actions.append(to_inactive)
     launch_actions.append(relay_odometry_sm3d_node)
     launch_actions.append(remap_odometry_sm3d_w_gnss_node)

@@ -20,8 +20,11 @@ def generate_launch_description():
     # map_yaml_file = os.path.join(get_package_share_directory('rccar_navigation2'), 'map', 'smalltown', 'map.yaml')
     map_yaml_file = os.path.join(get_package_share_directory('rccar_navigation2'), 'map', 'cafe', 'map.yaml')
 
+    config_file_path_w_lidar = os.path.join(get_package_share_directory('rccar_navigation2'), 'config', 'rccar_nav2_params_w_lidar.yaml')
+    config_file_path_wo_lidar = os.path.join(get_package_share_directory('rccar_navigation2'), 'config', 'rccar_nav2_params_w_lidar.yaml')
+
     use_sim_time = LaunchConfiguration('use_sim_time')
-    gnss_only = LaunchConfiguration('gnss_only')
+    use_lidar = LaunchConfiguration('use_lidar')
     map_file = LaunchConfiguration('map')
 
     declare_use_sim_time_cmd = DeclareLaunchArgument(
@@ -29,10 +32,10 @@ def generate_launch_description():
         default_value='false',
         description='Use simulation (Gazebo) clock if true')
 
-    declare_gnss_only_cmd = DeclareLaunchArgument(
-        'gnss_only',
-        default_value='false',
-        description='Use only gnss if true'
+    declare_use_lidar_cmd = DeclareLaunchArgument(
+        'use_lidar',
+        default_value='true',
+        description='Use lidar if true'
     )
 
     declare_map_yaml_cmd = DeclareLaunchArgument(
@@ -73,26 +76,28 @@ def generate_launch_description():
                     {'node_names': ['map_server']}]
     )
 
-    navigation2_gnss_only_nodes = IncludeLaunchDescription(
-        PythonLaunchDescriptionSource(os.path.join(
-            get_package_share_directory('rccar_navigation2'), 'launch', 'rccar-nav2-gnss-only.launch.py')),
-        launch_arguments={
-            'use_sim_time': use_sim_time,
-            'use_lifecycle_mgr': 'false',
-            'map_subscribe_transient_local': 'true',
-        }.items(),
-        condition = IfCondition( gnss_only )
-    )
-
-    navigation2_nodes = IncludeLaunchDescription(
+    navigation2_w_lidar_nodes = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(
             get_package_share_directory('rccar_navigation2'), 'launch', 'rccar-nav2.launch.py')),
         launch_arguments={
             'use_sim_time': use_sim_time,
             'use_lifecycle_mgr': 'false',
             'map_subscribe_transient_local': 'true',
+            'params_file': config_file_path_w_lidar,
         }.items(),
-        condition = UnlessCondition( gnss_only )
+        condition = IfCondition( use_lidar )
+    )
+
+    navigation2_wo_lidar_nodes = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(os.path.join(
+            get_package_share_directory('rccar_navigation2'), 'launch', 'rccar-nav2.launch.py')),
+        launch_arguments={
+            'use_sim_time': use_sim_time,
+            'use_lifecycle_mgr': 'false',
+            'map_subscribe_transient_local': 'true',
+            'params_file': config_file_path_wo_lidar,
+        }.items(),
+        condition = UnlessCondition( use_lidar )
     )
 
     # Create the launch description and populate
@@ -103,13 +108,13 @@ def generate_launch_description():
 
     # Declare the launch options
     ld.add_action(declare_use_sim_time_cmd)
-    ld.add_action(declare_gnss_only_cmd)
+    ld.add_action(declare_use_lidar_cmd)
     ld.add_action(declare_map_yaml_cmd)
 
     # Add the actions to launch all of the navigation nodes
     ld.add_action(map_server_node)
     ld.add_action(lifecycle_manager_mapserver)
-    ld.add_action(navigation2_gnss_only_nodes)
-    ld.add_action(navigation2_nodes)
+    ld.add_action(navigation2_w_lidar_nodes)
+    ld.add_action(navigation2_wo_lidar_nodes)
 
     return ld

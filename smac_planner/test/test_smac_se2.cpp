@@ -67,7 +67,7 @@ TEST(SmacTest, test_smac_se2)
   planner->activate();
 
   try {
-    planner->createPlan(start, goal);
+    planner->createPlan(start, goal, []() { return false; });
   } catch (...) {
   }
 

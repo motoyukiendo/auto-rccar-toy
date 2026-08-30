@@ -7,25 +7,34 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.substitutions import Command, FindExecutable, PathJoinSubstitution, LaunchConfiguration
 from launch_ros.actions import Node
-from launch_ros.substitutions import FindPackageShare
 from launch.conditions import IfCondition, UnlessCondition
 
 
 def generate_launch_description():
 
-    use_sim_time = LaunchConfiguration('use_sim_time', default='false')
+    # xacro_file = [ os.path.join( get_package_share_directory('rccar_description'), 'urdf', "rccar", "rccar.urdf.xacro" ) ]
+    # xacro_file = [ os.path.join( get_package_share_directory('rccar_description'), 'urdf', "rccar-unimog", "rccar-unimog.urdf.xacro" ) ]
+    xacro_file = [ os.path.join( get_package_share_directory('rccar_description'), 'urdf', "rccar-bronco", "rccar-bronco.urdf.xacro" ) ]
 
-    xacro_file = [ os.path.join( get_package_share_directory('rccar_description'), 'models', "rccar-unimog", "rccar-unimog.urdf.xacro" ) ]
-    declare_model_file_cmd = DeclareLaunchArgument(
-        'model',
+    use_sim_time = LaunchConfiguration('use_sim_time')
+    xacro = LaunchConfiguration('xacro')
+
+    declare_use_sim_time_cmd = DeclareLaunchArgument(
+        'use_sim_time',
+        default_value='true',
+        description='Use simulation (Gazebo) clock if true'
+    )
+
+    declare_xacro_file_cmd = DeclareLaunchArgument(
+        'xacro',
         default_value=xacro_file,
-        description='Path for model file to load')
+        description='Path for xacro file to load')
 
     robot_description_content = Command(
         [
             PathJoinSubstitution([FindExecutable(name="xacro")]),
             " ",
-            LaunchConfiguration('model'),
+            xacro,
         ]
     )
 
@@ -47,7 +56,8 @@ def generate_launch_description():
     )
 
     return LaunchDescription([
-        declare_model_file_cmd,
+        declare_use_sim_time_cmd,
+        declare_xacro_file_cmd,
         robot_state_publisher_node,
         joint_state_publisher_node,
     ])

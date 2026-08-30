@@ -8,6 +8,8 @@
 <root main_tree_to_execute="MainTree">
   <BehaviorTree ID="MainTree">
     <PipelineSequence name="NavigateWithReplanning">
+      <ControllerSelector selected_controller="{selected_controller}" default_controller="FollowPath" topic_name="controller_selector"/>
+      <PlannerSelector selected_planner="{selected_planner}" default_planner="GridBased" topic_name="planner_selector"/>
       <RateController hz="10.0">
         <RemovePassedGoals input_goals="{goals}" output_goals="{goals}" radius="0.5"/>
       </RateController>
@@ -16,7 +18,7 @@
           <Sequence>
             <GlobalUpdatedGoal />
             <RecoveryNode number_of_retries="2" name="ComputePathThroughPoses">
-              <ComputePathThroughPoses goals="{goals}" path="{path}" planner_id="GridBased"/>
+              <ComputePathThroughPoses goals="{goals}" path="{path}" planner_id="{selected_planner}" error_code_id="{compute_path_error_code}"/>
               <ClearEntireCostmap name="ClearGlobalCostmap-Context" service_name="global_costmap/clear_entirely_global_costmap"/>
             </RecoveryNode>
           </Sequence>
@@ -24,12 +26,12 @@
         </Fallback>
       </RateController>
       <RecoveryNode number_of_retries="100" name="NavigateWithReplanningFollowPath">
-        <FollowPath path="{path}" controller_id="FollowPath"/>
+        <FollowPath path="{path}" controller_id="{selected_controller}" error_code_id="{follow_path_error_code}"/>
         <Sequence>
           <Wait wait_duration="3" />
           <RecoveryNode number_of_retries="3" name="NavigateWithReplanningWait">
             <RecoveryNode number_of_retries="10" name="ComputePathThroughPosesWait">
-              <ComputePathThroughPoses goals="{goals}" path="{path}" planner_id="GridBased"/>
+              <ComputePathThroughPoses goals="{goals}" path="{path}" planner_id="{selected_planner}" error_code_id="{compute_path_error_code}"/>
               <Wait wait_duration="3" />
             </RecoveryNode>
             <Sequence>

@@ -13,6 +13,7 @@ find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(pcl_conversions REQUIRED)
+find_package(rcl_interfaces REQUIRED)
 
 include_directories(include)
 
@@ -20,7 +21,7 @@ add_executable(pointcloud_filter
   src/pointcloud_filter_main.cpp
   src/pointcloud_filter.cpp
 )
-ament_target_dependencies(pointcloud_filter rclcpp sensor_msgs pcl_conversions)
+ament_target_dependencies(pointcloud_filter rclcpp sensor_msgs pcl_conversions rcl_interfaces)
 
 install(TARGETS
   pointcloud_filter

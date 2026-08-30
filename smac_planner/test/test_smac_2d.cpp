@@ -66,7 +66,7 @@ TEST(SmacTest, test_smac_2d)
   planner_2d->configure(node2D, "test", nullptr, costmap_ros);
   planner_2d->activate();
   try {
-    planner_2d->createPlan(start, goal);
+    planner_2d->createPlan(start, goal, []() { return false; });
   } catch (...) {
   }
 

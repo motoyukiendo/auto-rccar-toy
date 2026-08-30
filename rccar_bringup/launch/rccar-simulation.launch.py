@@ -11,12 +11,11 @@ from launch.conditions import IfCondition
 
 
 def generate_launch_description():
-    pkg_robot_description = get_package_share_directory('rccar_description')
     # world_file = 'empty.world'
     # world_file = 'smalltown.world'
     world_file = 'cafe.world'
-    # model_file = os.path.join(pkg_robot_description, 'models', 'rccar-unimog', 'rccar-unimog.urdf.xacro')
-    model_file = os.path.join(pkg_robot_description, 'models', 'rccar-bronco', 'rccar-bronco.urdf.xacro')
+    # model_name = 'rccar-unimog'
+    model_name = 'rccar-bronco'
 
     use_sim_time = LaunchConfiguration('use_sim_time')
     gnss_only = LaunchConfiguration('gnss_only')
@@ -63,8 +62,8 @@ def generate_launch_description():
 
     declare_model_file_cmd = DeclareLaunchArgument(
         'model',
-        default_value=model_file,
-        description='Path for model file to load')
+        default_value=model_name,
+        description='Base model name of the xacro and sdf files to load')
 
     included_gazebo_launch = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(

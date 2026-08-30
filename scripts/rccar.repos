@@ -1,0 +1,99 @@
+repositories:
+
+  bno055:
+    type: git
+    url: https://github.com/flynneva/bno055.git
+    # branch: main
+    version: 45e1ff16936101711260c9fda63fbad99376ce3b
+
+  navigation2:
+    type: git
+    url: https://github.com/ros-planning/navigation2.git
+    # branch: jazzy
+    version: f4108e5b1c2bce804a1aa0c7be6673a8eb4a1501
+
+  realsense-ros:
+    type: git
+    url: https://github.com/IntelRealSense/realsense-ros.git
+    # branch: ros2-master
+    version: cc7b8edcd14eb81766a643c98a2c60203aa69104
+
+  robot_localization:
+    type: git
+    url: https://github.com/cra-ros-pkg/robot_localization.git
+    # branch: jazzy-devel
+    version: 026feed239b3469b15c2bf83d4935acd5bebdd67
+
+  rviz_satellite:
+    type: git
+    url: https://github.com/nobleo/rviz_satellite.git
+    # branch: main
+    version: 38d787f5ed61ff15a11affc2d4686e0c9539a681
+
+  slam_toolbox:
+    type: git
+    url: https://github.com/SteveMacenski/slam_toolbox.git
+    # branch: jazzy
+    version: 02afdde003313a10b8d21461a92d9e5f4f0bc5f2
+
+  ublox:
+    type: git
+    url: https://github.com/KumarRobotics/ublox.git
+    # branch: ros2
+    version: 3a3e1c253722b68e350a60aee6ef399d8c2304cb
+
+  uros/drive_base:
+    type: git
+    url: https://github.com/micro-ROS/drive_base.git
+    # branch: master
+    version: fc55ef35fbdb99c999ad6f9d5b5c6b6968093376
+
+  uros/micro-ROS-Agent:
+    type: git
+    url: https://github.com/micro-ROS/micro-ROS-Agent.git
+    # branch: jazzy
+    version: 52abdf5a9897637b2539cb1c239e1ec4fa92e01c
+
+  uros/micro_ros_msgs:
+    type: git
+    url: https://github.com/micro-ROS/micro_ros_msgs.git
+    # branch: jazzy
+    version: 089bc2926bac5273574080a870e0e267eac0d950
+
+  livox_ros_driver2:
+    type: git
+    url: https://github.com/Livox-SDK/livox_ros_driver2.git
+    # branch: master
+    version: 4a1def929e5b59c7a8122d19fce6efba581ce9f7
+
+  # has submodules: import with `vcs import --recursive src < rccar.repos`
+  FAST_LIO_ROS2:
+    type: git
+    url: https://github.com/Ericsii/FAST_LIO_ROS2.git
+    # branch: ros2
+    version: 2fffc570a25d0df172720bac034fbdb6a13d2162
+
+  lidar_localization_ros2:
+    type: git
+    url: https://github.com/rsasaki0109/lidar_localization_ros2.git
+    # branch: main
+    version: 674e5139013054f60a568f935d56091c81be0ce6
+
+  ndt_omp_ros2:
+    type: git
+    url: https://github.com/rsasaki0109/ndt_omp_ros2.git
+    # branch: humble
+    version: 8b77fa5a6cdcad45bf35918361c892b6d94a287e
+
+  cxd5602pwbimu_localizer_node:
+    type: git
+    url: https://github.com/hijimasa/cxd5602pwbimu_localizer_node.git
+    # branch: main
+    version: 706d8d1731d53b69080db5a8b5cd93b3d1c32359
+
+  rviz_2d_overlay_plugins:
+    type: git
+    url: https://github.com/teamspatzenhirn/rviz_2d_overlay_plugins.git
+    # branch: main
+    version: fdf21b036354b97bccf6a0aa9f8bf5f1b6fa0201
+

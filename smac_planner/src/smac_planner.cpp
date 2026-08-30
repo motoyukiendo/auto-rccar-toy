@@ -215,7 +215,8 @@ void SmacPlanner::cleanup()
 
 nav_msgs::msg::Path SmacPlanner::createPlan(
   const geometry_msgs::msg::PoseStamped & start,
-  const geometry_msgs::msg::PoseStamped & goal)
+  const geometry_msgs::msg::PoseStamped & goal,
+  std::function<bool()> cancel_checker)
 {
   steady_clock::time_point a = steady_clock::now();
 
