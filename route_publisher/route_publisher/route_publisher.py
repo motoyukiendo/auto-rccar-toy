@@ -3,11 +3,11 @@
 
 # The MIT License
 
-# Copyright (c) 2023-2025 Motoyuki Endo
+# Copyright (c) 2023-2026 Motoyuki Endo
 # Released under the MIT license
 # http://opensource.org/licenses/mit-license.php
 
-# Copyright (c) 2001-2024 Python Software Foundation; All Rights Reserved
+# Copyright (c) 2001 Python Software Foundation; All Rights Reserved
 
 import sys
 import threading
@@ -206,12 +206,12 @@ class RoutePublisher(Node):
 
                 if i == 0:
                     self.utms[i].pose.orientation.x = q[0]
-                    self.utms[i].pose.orientation.x = q[1]
+                    self.utms[i].pose.orientation.y = q[1]
                     self.utms[i].pose.orientation.z = q[2]
                     self.utms[i].pose.orientation.w = q[3]
 
                 self.utms[i + 1].pose.orientation.x = q[0]
-                self.utms[i + 1].pose.orientation.x = q[1]
+                self.utms[i + 1].pose.orientation.y = q[1]
                 self.utms[i + 1].pose.orientation.z = q[2]
                 self.utms[i + 1].pose.orientation.w = q[3]
 
@@ -243,6 +243,8 @@ class RoutePublisher(Node):
                 for utm in utms:
                     pose = tf2_geometry_msgs.do_transform_pose( utm, transform )
                     posestamp = geometry_msgs.msg.PoseStamped()
+                    posestamp.header.stamp = self.get_clock().now().to_msg()
+                    posestamp.header.frame_id = self.pose_frame
                     posestamp.pose = pose
                     self.poses.append( posestamp )
 
@@ -325,11 +327,13 @@ class RoutePublisher(Node):
         del wps[:(wp_index + 1)]
 
         posestamp = geometry_msgs.msg.PoseStamped()
+        posestamp.header.stamp = self.get_clock().now().to_msg()
+        posestamp.header.frame_id = self.pose_frame
         posestamp.pose.position.x = nearest_point.x
         posestamp.pose.position.y = nearest_point.y
         posestamp.pose.position.z = 0.0
         posestamp.pose.orientation.x = q[0]
-        posestamp.pose.orientation.x = q[1]
+        posestamp.pose.orientation.y = q[1]
         posestamp.pose.orientation.z = q[2]
         posestamp.pose.orientation.w = q[3]
         wps.insert( 0, posestamp )
@@ -382,7 +386,7 @@ class RoutePublisher(Node):
         posestamp.pose.position.y = cut_point.y
         posestamp.pose.position.z = 0.0
         posestamp.pose.orientation.x = q[0]
-        posestamp.pose.orientation.x = q[1]
+        posestamp.pose.orientation.y = q[1]
         posestamp.pose.orientation.z = q[2]
         posestamp.pose.orientation.w = q[3]
         wps.append( posestamp )
@@ -454,11 +458,13 @@ class RoutePublisher(Node):
         del wps[:(i + 1)]
 
         posestamp = geometry_msgs.msg.PoseStamped()
+        posestamp.header.stamp = self.get_clock().now().to_msg()
+        posestamp.header.frame_id = self.pose_frame
         posestamp.pose.position.x = cut_point.x
         posestamp.pose.position.y = cut_point.y
         posestamp.pose.position.z = 0.0
         posestamp.pose.orientation.x = q[0]
-        posestamp.pose.orientation.x = q[1]
+        posestamp.pose.orientation.y = q[1]
         posestamp.pose.orientation.z = q[2]
         posestamp.pose.orientation.w = q[3]
         wps.insert( 0, posestamp )

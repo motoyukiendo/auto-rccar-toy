@@ -3,11 +3,11 @@
 
 # The MIT License
 
-# Copyright (c) 2023 Motoyuki Endo
+# Copyright (c) 2026 Motoyuki Endo
 # Released under the MIT license
 # http://opensource.org/licenses/mit-license.php
 
-# Copyright (c) 2001-2023 Python Software Foundation; All Rights Reserved
+# Copyright (c) 2001 Python Software Foundation; All Rights Reserved
 
 import sys
 import threading
