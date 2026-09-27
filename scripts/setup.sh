@@ -2,7 +2,8 @@
 
 WORKSPACE=~/rccar_ws
 INSTALL_RTKLIB=OFF
-while getopts w:r- OPT
+SEQUENTIAL_BUILD=OFF
+while getopts w:rs- OPT
 do
     if [ ${OPT} = w ]
     then
@@ -10,6 +11,9 @@ do
     elif [ ${OPT} = r ]
     then
         INSTALL_RTKLIB=ON
+    elif [ ${OPT} = s ]
+    then
+        SEQUENTIAL_BUILD=ON
     else
         break
     fi
@@ -52,12 +56,19 @@ then
     rm -rf ${WORKSPACE}/src/navigation2/nav2_system_tests
 fi
 
-# build
-cd ${WORKSPACE}
+# install dependencies
+# cd ${WORKSPACE}
 # rosdep update
 # rosdep install -y --from-paths ./src --ignore-src
-colcon build --symlink-install
-# colcon build --symlink-install --parallel-workers 1
+
+# build
+cd ${WORKSPACE}
+if [ ${SEQUENTIAL_BUILD} = OFF ]
+then
+    colcon build --symlink-install
+else
+    MAKEFLAGS="-j1" CMAKE_BUILD_PARALLEL_LEVEL=1 colcon build --symlink-install --executor sequential
+fi
 
 # RTKLIB
 if [ ${INSTALL_RTKLIB} = ON ]
