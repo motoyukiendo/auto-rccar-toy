@@ -2,8 +2,8 @@
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">
   <name>route_publisher</name>
-  <version>0.1.0</version>
-  <description>This package provides a tool to load GNSS route files and send them to Nav2.</description>
+  <version>0.2.0</version>
+  <description>This package provides a tool (CUI and PySide6 GUI) to load GNSS route files and send them to Nav2.</description>
   <maintainer email="endo.motoyuki@gmail.com">Motoyuki Endo</maintainer>
   <license>MIT</license>
 
@@ -16,12 +16,12 @@
   <depend>nav2_msgs</depend>
   <depend>tf2_ros_py</depend>
   <depend>tf2_geometry_msgs</depend>
-  <depend>python3-pykdl</depend>
-  <depend>python3-pandas</depend>
-  <depend>python3-geopandas</depend>
+  <depend>ament_index_python</depend>
+  <depend>python3-yaml</depend>
   <depend>python3-pyproj</depend>
   <depend>python3-shapely</depend>
-  <depend>python3-pyqt5</depend>
+  <depend>python3-pyside6.qtcore</depend>
+  <depend>python3-pyside6.qtwidgets</depend>
 
   <test_depend>ament_copyright</test_depend>
   <test_depend>ament_flake8</test_depend>

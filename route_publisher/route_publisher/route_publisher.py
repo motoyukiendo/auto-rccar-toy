@@ -1,617 +1,341 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
+from functools import partial
+from typing import Callable, List, Optional
 
-# The MIT License
-
-# Copyright (c) 2023-2026 Motoyuki Endo
-# Released under the MIT license
-# http://opensource.org/licenses/mit-license.php
-
-# Copyright (c) 2001 Python Software Foundation; All Rights Reserved
-
-import sys
-import threading
-from typing import List
-import math
-import rclpy
-from rclpy.publisher import Publisher
-from rclpy.subscription import Subscription
-from rclpy.node import Node
-from rclpy.action import ActionClient
-from rclpy.timer import Timer
+import action_msgs.msg
 import geographic_msgs.msg
 import geometry_msgs.msg
 import nav_msgs.msg
-import action_msgs.msg
-import tf2_ros
+import rclpy
+import rclpy.duration
+from rclpy.action import ActionClient
+from rclpy.node import Node
+from rclpy.parameter import Parameter
 import tf2_geometry_msgs
-from nav2_msgs.action import NavigateToPose
-from nav2_msgs.action import NavigateThroughPoses
-import PyKDL
-import pandas
-import geopandas
-from pyproj import Proj
-from shapely.geometry import Point, LineString
-from shapely.ops import nearest_points
-from PyQt5.QtWidgets import QApplication, QWidget, QLabel, QLineEdit, QPushButton, QFileDialog, QButtonGroup, QRadioButton
+import tf2_ros
+from nav2_msgs.action import NavigateThroughPoses, NavigateToPose
 
+from .config import MODE_THROUGH_POSES, MODE_TO_POSE
+from .route_file import load_route, RouteError
+from .route_geometry import (
+    cut_after, cut_before, quaternion_to_yaw, route_length, trim_before,
+    Waypoint, yaw_to_quaternion,
+)
 
-CONTROLER_MAIN_CYCLE = 0.1
+STATUS_UPDATE_PERIOD_SEC = 1.0
 
-RADIO_ID_TO_POSE       = 1
-RADIO_ID_THROUGH_POSES = 2
 
 class RoutePublisher(Node):
+    """Loads a route csv, publishes it and drives Nav2 along it. UI independent."""
 
-    def __init__(self):
-        super().__init__( 'route_publisher' )
+    def __init__(self, cfg):
+        super().__init__(
+            'route_publisher',
+            parameter_overrides=[Parameter('use_sim_time', value=cfg.use_sim_time)])
+        self.cfg = cfg
+        # Called from ROS or worker threads, so UI code must hand the text over in a thread-safe way.
+        self.status_callback: Optional[Callable[[str], None]] = None
 
-        self.geopoints : List[geographic_msgs.msg.GeoPoint] = None
-        self.utms : List[geometry_msgs.msg.PoseStamped] = None
-        self.poses : List[geometry_msgs.msg.PoseStamped] = None
-        self.path : nav_msgs.msg.Path = None
-        self.odom : nav_msgs.msg.Odometry = None
-        self.utm_frame : string = ''
-        self.map_frame : string = ''
-        self.pose_frame : string = ''
-        self.path_trim_radius : float = 2.0
-        self.reach_range_to_pose : float = 1.0
-        self.reach_range_through_poses : float = 10.0
-        self.max_route_distance : float = 30.0
-
-        self.declare_parameter( 'utm_frame', 'utm' )
-        self.declare_parameter( 'map_frame', 'map' )
-        self.declare_parameter( 'pose_frame', 'map' )
-        self.declare_parameter( 'path_trim_radius', 2.0 )
-        self.declare_parameter( 'reach_range_to_pose', 1.0 )
-        self.declare_parameter( 'reach_range_through_poses', 10.0 )
-        self.declare_parameter( 'max_route_distance', 30.0 )
-
-        self.utm_frame = self.get_parameter( "utm_frame" ).value
-        self.map_frame = self.get_parameter( "map_frame" ).value
-        self.pose_frame = self.get_parameter( "pose_frame" ).value
-        self.path_trim_radius = self.get_parameter( "path_trim_radius" ).value
-        self.reach_range_to_pose = self.get_parameter( "reach_range_to_pose" ).value
-        self.reach_range_through_poses = self.get_parameter( "reach_range_through_poses" ).value
-        self.max_route_distance = self.get_parameter( "max_route_distance" ).value
-
-        self.tf_buffer : tf2_ros.Buffer = tf2_ros.Buffer()
-        self.tf_listener : tf2_ros.TransformListener = tf2_ros.TransformListener( self.tf_buffer, self )
-
-        self.pubRoute : Publisher = self.create_publisher( nav_msgs.msg.Path, 'route', 10 )
-        self.subOdom : Subscription = self.create_subscription( nav_msgs.msg.Odometry, 'odometry/global', self.odomCallback,10 )
-
-        self.nav2_client_pose : ActionClient = ActionClient( self, NavigateToPose, 'navigate_to_pose' )
-        self.nav2_client_poses : ActionClient = ActionClient( self, NavigateThroughPoses, 'navigate_through_poses' )
-
-        self.timer : Timer = self.create_timer( CONTROLER_MAIN_CYCLE, self.mainLoop )
-
-        self.isRouteValid : bool = False
+        self.geopoints: List[geographic_msgs.msg.GeoPoint] = []
+        self.utms: List[geometry_msgs.msg.PoseStamped] = []
+        self.route_path: Optional[str] = None
+        self.poses: List[Waypoint] = []
+        self.path: Optional[nav_msgs.msg.Path] = None
+        self.odom: Optional[nav_msgs.msg.Odometry] = None
+        self.is_route_valid = False
         self.navi_handle = None
-        self.index : int = 0
-        self.isGoalAccepted : bool = False
-        self.isValidDistanceRemaining : bool = False
-        self.modeNavi : int = RADIO_ID_THROUGH_POSES
+        self.goals_in_flight = 0
+        self.is_starting = False
+        self.cancel_requested = False
+        self.index = 0
+        self.is_goal_accepted = False
+        self.is_valid_distance_remaining = False
+        self.mode_navi = MODE_THROUGH_POSES
+        self.next_status_time = self.get_clock().now()
 
-        self.timLabelStatusUpdate : rclpy.time.Time = self.get_clock().now() + rclpy.duration.Duration(seconds=1.0)
+        self.tf_buffer = tf2_ros.Buffer()
+        self.tf_listener = tf2_ros.TransformListener(self.tf_buffer, self)
 
-    def mainLoop(self):
+        self.pub_route = self.create_publisher(nav_msgs.msg.Path, cfg.route_topic, 10)
+        self.sub_odom = self.create_subscription(
+            nav_msgs.msg.Odometry, cfg.odom_topic, self._odom_callback, 10)
 
-        # TODO
+        self.nav2_client_pose = ActionClient(self, NavigateToPose, cfg.to_pose_action)
+        self.nav2_client_poses = ActionClient(
+            self, NavigateThroughPoses, cfg.through_poses_action)
 
-        pass
+    def set_status(self, text):
+        self.get_logger().info(text)
+        callback = self.status_callback
+        if callback is not None:
+            callback(text)
 
-    def createWidget(self):
-        self.widget = QWidget()
-        self.widget.resize( 320, 160 )
-        self.widget.setWindowTitle( 'RoutePublisher' )
+    # ---- route file -------------------------------------------------------------------------
 
-        self.textbox = QLineEdit( self.widget )
-        self.textbox.setText( 'RouteFile.csv' )  
-        self.textbox.resize( 300, 20 )
-        self.textbox.move( 10, 10 )
+    def select_route(self, path):
+        """Load a route csv. Returns True when the route is usable."""
+        self.is_route_valid = False
+        self.geopoints = []
+        self.utms = []
+        try:
+            route = load_route(path)
+        except RouteError as e:
+            self.get_logger().error(str(e))
+            self.set_status('Invalid route')
+            return False
 
-        btnFile = QPushButton( self.widget )
-        btnFile.setText( 'FileSelect' )
-        btnFile.clicked.connect( self.selectRouteFile )
-        btnFile.move( 10, 40 )
+        for (lat, lon), point, zone in zip(route.latlons, route.points, route.utm_zones):
+            geopoint = geographic_msgs.msg.GeoPoint()
+            geopoint.latitude = lat
+            geopoint.longitude = lon
+            geopoint.altitude = 0.0
+            self.geopoints.append(geopoint)
+            self.utms.append(self._to_pose_stamped(Waypoint(*point), self.cfg.utm_frame))
+            self.get_logger().debug(
+                'Datum (latitude, longitude, altitude) is (%0.2f, %0.2f, %0.2f)' % (lat, lon, 0.0))
+            self.get_logger().debug(
+                'Datum UTM coordinate is (%02d, %0.2f, %0.2f)' % (zone, point.x, point.y))
 
-        btnStart = QPushButton( self.widget )
-        btnStart.setText( 'NaviStart' )
-        btnStart.clicked.connect(  self.startNavigation )
-        btnStart.move( 10, 70 )
+        self.route_path = path
+        self.is_route_valid = True
+        self.get_logger().info(f'Route is {path}')
+        return True
 
-        btnStop = QPushButton( self.widget )
-        btnStop.setText( 'NaviStop' )
-        btnStop.clicked.connect(  self.stopNavigation )
-        btnStop.move( 10, 100 )
+    # ---- conversions ------------------------------------------------------------------------
 
-        self.radioNaviMode = QButtonGroup( self.widget )
+    def _to_pose_stamped(self, wp, frame_id):
+        posestamp = geometry_msgs.msg.PoseStamped()
+        posestamp.header.stamp = self.get_clock().now().to_msg()
+        posestamp.header.frame_id = frame_id
+        posestamp.pose.position.x = wp.x
+        posestamp.pose.position.y = wp.y
+        posestamp.pose.position.z = 0.0
+        q = yaw_to_quaternion(wp.yaw)
+        posestamp.pose.orientation.x = q[0]
+        posestamp.pose.orientation.y = q[1]
+        posestamp.pose.orientation.z = q[2]
+        posestamp.pose.orientation.w = q[3]
+        return posestamp
 
-        rdoToPose = QRadioButton( self.widget )
-        rdoToPose.setText( 'TO POSE' )
-        rdoToPose.move( 100, 70 )
-        self.radioNaviMode.addButton( rdoToPose, RADIO_ID_TO_POSE ) 
+    @staticmethod
+    def _to_waypoint(pose):
+        o = pose.orientation
+        return Waypoint(pose.position.x, pose.position.y,
+                        quaternion_to_yaw(o.x, o.y, o.z, o.w))
 
-        rdoThroughPoses = QRadioButton( self.widget )
-        rdoThroughPoses.setText( 'THROUGH POSES' )
-        rdoThroughPoses.move( 180, 70 )
-        self.radioNaviMode.addButton( rdoThroughPoses, RADIO_ID_THROUGH_POSES ) 
+    def _odom_xy(self):
+        position = self.odom.pose.pose.position
+        return position.x, position.y
 
-        rdoThroughPoses.setChecked( True )
+    def _cut_before(self):
+        return cut_before(self.poses, *self._odom_xy())
 
-        self.lblStatus = QLabel( self.widget )
-        self.lblStatus.setText( '' )
-        self.lblStatus.resize( 300, 20 )
-        self.lblStatus.move( 10, 130 )
-        self.lblStatus.setStyleSheet( 'border:1px solid gray' )
+    def _cut_after(self):
+        return cut_after(self.poses, self.cfg.max_route_distance)
 
-    def selectRouteFile(self):
-        self.geopoints = list()
-        self.utms = list()
+    # ---- navigation -------------------------------------------------------------------------
 
-        self.isRouteValid = False
+    def start_navigation(self, mode):
+        """Transform the route to the map frame and send it to Nav2. Returns True when sent.
 
-        file,check = QFileDialog.getOpenFileName(
-            None,
-            'Please select a file.',
-            '',
-            'All Files (*);;Csv Files (*.csv)'
-        )
+        Blocks while waiting for the transform and the action server; NaviStop can be called
+        meanwhile from another thread.
+        """
+        self.cancel_requested = False
+        self.is_starting = True
+        try:
+            return self._start_navigation(mode)
+        finally:
+            self.is_starting = False
 
-        if check:
-            self.textbox.setText( file )
-
-            df = pandas.read_csv( file )
-            wkts = geopandas.GeoSeries.from_wkt( df.WKT )
-
-        if len(wkts) >= 2:
-            for wkt in wkts:
-                utm_zone = int( divmod( wkt.x, 6 )[0] ) + 31
-                utm_conv = Proj( proj='utm', zone=utm_zone, ellps='WGS84' )
-                utmx, utmy = utm_conv( wkt.x, wkt.y )
-                if wkt.y < 0:
-                    utmy = utmy + 10000000
-
-                geopoint = geographic_msgs.msg.GeoPoint()
-                geopoint.latitude = wkt.y
-                geopoint.longitude = wkt.x
-                geopoint.altitude = 0.0
-                self.geopoints.append( geopoint )
-
-                pose = geometry_msgs.msg.PoseStamped()
-                pose.header.frame_id = self.utm_frame
-                pose.pose.position.x = utmx
-                pose.pose.position.y = utmy
-                pose.pose.position.z = 0.0
-                pose.pose.orientation.x = 0.0
-                pose.pose.orientation.y = 0.0
-                pose.pose.orientation.z = 0.0
-                pose.pose.orientation.w = 1.0
-                self.utms.append( pose )
-
-                self.get_logger().debug( 'Datum (latitude, longitude, altitude) is (%0.2f, %0.2f, %0.2f)'
-                    % (geopoint.latitude, geopoint.longitude, geopoint.altitude)
-                )
-                self.get_logger().debug( 'Datum UTM coordinate is (%02d, %0.2f, %0.2f)'
-                    % (utm_zone, pose.pose.position.x, pose.pose.position.y)
-                )
-
-            i = 0
-            while i < len(self.utms) - 1:
-                dx = self.utms[i + 1].pose.position.x - self.utms[i].pose.position.x
-                dy = self.utms[i + 1].pose.position.y - self.utms[i].pose.position.y
-                theta = math.atan2(dy, dx)
-                q = PyKDL.Rotation.RPY( 0.0, 0.0, theta ).GetQuaternion()
-
-                if i == 0:
-                    self.utms[i].pose.orientation.x = q[0]
-                    self.utms[i].pose.orientation.y = q[1]
-                    self.utms[i].pose.orientation.z = q[2]
-                    self.utms[i].pose.orientation.w = q[3]
-
-                self.utms[i + 1].pose.orientation.x = q[0]
-                self.utms[i + 1].pose.orientation.y = q[1]
-                self.utms[i + 1].pose.orientation.z = q[2]
-                self.utms[i + 1].pose.orientation.w = q[3]
-
-                i = i + 1
-
-            self.get_logger().info( f'Route is {file}' )
-
-            self.isRouteValid = True
-
-    def startNavigation(self):
-        self.poses = list()
+    def _start_navigation(self, mode):
+        self.poses = []
         self.path = None
 
-        if self.isRouteValid:
-            try:
-                transform = self.tf_buffer.lookup_transform(
-                    self.map_frame, self.utm_frame, self.get_clock().now(),
-                    timeout=rclpy.time.Duration(seconds=10)
-                )
+        if not self.is_route_valid:
+            self.set_status('Invalid route')
+            return False
+        if self.odom is None:
+            self.set_status('Odometry is not received')
+            return False
 
-                # tf2 interface is geometry_msgs/Pose(for foxy)
-                utms : List[geometry_msgs.msg.Pose] = None
-                utms = list()
-                for utm in self.utms:
-                    pose = utm.pose
-                    utms.append( pose )
+        try:
+            transform = self.tf_buffer.lookup_transform(
+                self.cfg.map_frame, self.cfg.utm_frame, self.get_clock().now(),
+                timeout=rclpy.duration.Duration(seconds=self.cfg.tf_timeout_sec))
+        except tf2_ros.TransformException as e:
+            self.get_logger().error(f'Failed to get transform {repr(e)}')
+            self.set_status('Transform not available')
+            return False
 
-                # tf2 interface is geometry_msgs/Pose(for foxy)
-                for utm in utms:
-                    pose = tf2_geometry_msgs.do_transform_pose( utm, transform )
-                    posestamp = geometry_msgs.msg.PoseStamped()
-                    posestamp.header.stamp = self.get_clock().now().to_msg()
-                    posestamp.header.frame_id = self.pose_frame
-                    posestamp.pose = pose
-                    self.poses.append( posestamp )
+        if self.cancel_requested:
+            self.set_status('Navigate canceled!')
+            return False
 
-                # tf2 interface is geometry_msgs/PoseStamped
-                # for utm in self.utms:
-                #    posestamp = tf2_geometry_msgs.do_transform_pose( utm, transform )
-                #    self.poses.append( posestamp )
+        self.poses = [
+            self._to_waypoint(tf2_geometry_msgs.do_transform_pose(utm.pose, transform))
+            for utm in self.utms]
+        self.poses = self._cut_before()
+        self.poses = trim_before(self.poses, *self._odom_xy(), self.cfg.path_trim_radius)
 
-                self.poses = self.cutRouteBefore()
-                self.poses = self.trimRouteBefore()
+        stamp = self.get_clock().now().to_msg()
+        self.path = nav_msgs.msg.Path()
+        self.path.header.stamp = stamp
+        self.path.header.frame_id = self.cfg.pose_frame
+        self.path.poses = [self._to_pose_stamped(wp, self.cfg.pose_frame) for wp in self.poses]
+        for pose in self.path.poses:
+            pose.header.stamp = stamp
+        self.pub_route.publish(self.path)
 
-                self.path = nav_msgs.msg.Path()
-                self.path.header.stamp = self.get_clock().now().to_msg()
-                self.path.header.frame_id = self.pose_frame
-                self.path.poses = self.poses.copy()
-                for pose in self.path.poses:
-                    pose.header.stamp = self.path.header.stamp
-                    pose.header.frame_id = self.pose_frame
+        self.navi_handle = None
+        self.mode_navi = mode
+        self.is_goal_accepted = False
+        self.is_valid_distance_remaining = False
+        if self.mode_navi == MODE_TO_POSE:
+            self.index = 0
+            return self._send_goal_pose(self.path.poses[self.index])
+        return self._send_goal_poses(self._cut_after())
 
-                self.pubRoute.publish( self.path )
+    def stop_navigation(self):
+        """Cancel the running goal. A goal that is still being sent is canceled when accepted."""
+        handle = self.navi_handle
+        if handle is None and self.goals_in_flight == 0 and not self.is_starting:
+            self.set_status('Not navigating')
+            return
+        self.cancel_requested = True
+        if handle is not None:
+            handle.cancel_goal_async()
+        self.set_status('Navigate canceling...')
 
-                self.navi_handle = None
-                self.modeNavi = self.radioNaviMode.checkedId()
-                self.isGoalAccepted = False
-                self.isValidDistanceRemaining = False
-                if self.modeNavi == RADIO_ID_TO_POSE:
-                    self.index = 0
-                    self.sendGoalPose( self.path.poses[self.index] )
-                else:
-                    poses = self.cutRouteAfter()
-                    self.sendGoalPoses( poses )
+    def _wait_for_server(self, client):
+        self.get_logger().debug('Connecting for action server')
+        while not client.wait_for_server(timeout_sec=1.0):
+            if not rclpy.ok() or self.cancel_requested:
+                return False
+            self.set_status('Waiting for action server...')
+        self.get_logger().debug('Connected for action server')
+        return True
 
-            except tf2_ros.LookupException as e:
-                self.get_logger().error( f'Failed to get transform {repr(e)}\n' )
-
-        else:
-            self.lblStatus.setText( 'Invalid route' )
-
-    def stopNavigation(self):
-        if self.navi_handle is not None:
-            self.navi_handle.cancel_goal_async()
-
-    def cutRouteBefore( self ) -> list[geometry_msgs.msg.PoseStamped]:
-        wps = self.poses.copy()
-
-        pose : geometry_msgs.msg.Pose = self.odom.pose.pose
-        now_x : float = pose.position.x
-        now_y : float = pose.position.y
-
-        wp_index : int = 0
-        nearest_point : Point = Point( now_x, now_y )
-        nearest_distance : float = sys.float_info.max
-
-        i = 0
-        while i < len(wps) - 1:
-            wp_x = wps[i].pose.position.x
-            wp_y = wps[i].pose.position.y
-            wp_next_x = wps[i+1].pose.position.x
-            wp_next_y = wps[i+1].pose.position.y
-
-            point = Point( now_x, now_y )
-            line = LineString([(wp_x, wp_y), (wp_next_x, wp_next_y)])
-
-            _, nearest_line = nearest_points( point, line )
-
-            distance = math.hypot(nearest_line.x - now_x, nearest_line.y - now_y)
-
-            if distance <= nearest_distance:
-                nearest_distance = distance
-                wp_index = i
-                nearest_point = nearest_line
-
-            i = i + 1
-
-        dx = wps[wp_index + 1].pose.position.x - nearest_point.x
-        dy = wps[wp_index + 1].pose.position.y - nearest_point.y
-        theta = math.atan2(dy, dx)
-        q = PyKDL.Rotation.RPY( 0.0, 0.0, theta ).GetQuaternion()
-
-        del wps[:(wp_index + 1)]
-
-        posestamp = geometry_msgs.msg.PoseStamped()
-        posestamp.header.stamp = self.get_clock().now().to_msg()
-        posestamp.header.frame_id = self.pose_frame
-        posestamp.pose.position.x = nearest_point.x
-        posestamp.pose.position.y = nearest_point.y
-        posestamp.pose.position.z = 0.0
-        posestamp.pose.orientation.x = q[0]
-        posestamp.pose.orientation.y = q[1]
-        posestamp.pose.orientation.z = q[2]
-        posestamp.pose.orientation.w = q[3]
-        wps.insert( 0, posestamp )
-
-        return wps
-
-    def cutRouteAfter( self ) -> list[geometry_msgs.msg.PoseStamped]:
-        wps = self.poses.copy()
-
-        points = [ (wp.pose.position.x, wp.pose.position.y) for wp in wps ]
-        lines = LineString( points )
-
-        if self.max_route_distance < 0.0:
-            return wps
-
-        if lines.length <= self.max_route_distance:
-            return wps
-
-        cut_point = lines.interpolate( self.max_route_distance )
-
-        sum = 0.0
-
-        i = 0
-        while i < len(wps) - 1:
-            wp_x = wps[i].pose.position.x
-            wp_y = wps[i].pose.position.y
-            wp_next_x = wps[i+1].pose.position.x
-            wp_next_y = wps[i+1].pose.position.y
-
-            line = LineString([(wp_x, wp_y), (wp_next_x, wp_next_y)])
-
-            if ( sum + line.length ) >= self.max_route_distance:
-                break
-            else:
-                sum = sum + line.length
-
-            i = i + 1
-
-        dx = cut_point.x - wps[i].pose.position.x
-        dy = cut_point.y - wps[i].pose.position.y
-        theta = math.atan2(dy, dx)
-        q = PyKDL.Rotation.RPY( 0.0, 0.0, theta ).GetQuaternion()
-
-        del wps[(i + 1):]
-
-        posestamp = geometry_msgs.msg.PoseStamped()
-        posestamp.header.stamp = self.path.header.stamp
-        posestamp.header.frame_id = self.pose_frame
-        posestamp.pose.position.x = cut_point.x
-        posestamp.pose.position.y = cut_point.y
-        posestamp.pose.position.z = 0.0
-        posestamp.pose.orientation.x = q[0]
-        posestamp.pose.orientation.y = q[1]
-        posestamp.pose.orientation.z = q[2]
-        posestamp.pose.orientation.w = q[3]
-        wps.append( posestamp )
-
-        return wps
-
-    def trimRouteBefore( self ) -> list[geometry_msgs.msg.PoseStamped]:
-        wps = self.poses.copy()
-
-        pose : geometry_msgs.msg.Pose = self.odom.pose.pose
-        now_x : float = pose.position.x
-        now_y : float = pose.position.y
-
-        point = Point( now_x, now_y )
-        circle = point.buffer( self.path_trim_radius )
-
-        points = [ (wp.pose.position.x, wp.pose.position.y) for wp in wps ]
-        lines = LineString( points )
-
-        intersections = lines.intersection( circle.boundary )
-
-        if intersections.is_empty:
-            return wps
-
-        projected_distance = lines.project( point )
-
-        intersection_points : list = []
-        if intersections.geom_type == "Point":
-            intersection_points.append( intersections )
-        elif intersections.geom_type == "MultiPoint":
-            intersection_points.extend( intersections.geoms )
-        else:
-            return wps
-
-        cut_distance : float = sys.float_info.max
-        for p in intersection_points:
-            distance = lines.project( p )
-            if distance >= projected_distance and distance <= cut_distance:
-                cut_distance = distance
-
-        if cut_distance >= lines.length:
-            return wps
-
-        cut_point = lines.interpolate( cut_distance )
-
-        sum = 0.0
-
-        i = 0
-        while i < len(wps) - 1:
-            wp_x = wps[i].pose.position.x
-            wp_y = wps[i].pose.position.y
-            wp_next_x = wps[i+1].pose.position.x
-            wp_next_y = wps[i+1].pose.position.y
-
-            line = LineString([(wp_x, wp_y), (wp_next_x, wp_next_y)])
-
-            if ( sum + line.length ) >= cut_distance:
-                break
-            else:
-                sum = sum + line.length
-
-            i = i + 1
-
-        dx = cut_point.x - wps[i].pose.position.x
-        dy = cut_point.y - wps[i].pose.position.y
-        theta = math.atan2(dy, dx)
-        q = PyKDL.Rotation.RPY( 0.0, 0.0, theta ).GetQuaternion()
-
-        del wps[:(i + 1)]
-
-        posestamp = geometry_msgs.msg.PoseStamped()
-        posestamp.header.stamp = self.get_clock().now().to_msg()
-        posestamp.header.frame_id = self.pose_frame
-        posestamp.pose.position.x = cut_point.x
-        posestamp.pose.position.y = cut_point.y
-        posestamp.pose.position.z = 0.0
-        posestamp.pose.orientation.x = q[0]
-        posestamp.pose.orientation.y = q[1]
-        posestamp.pose.orientation.z = q[2]
-        posestamp.pose.orientation.w = q[3]
-        wps.insert( 0, posestamp )
-
-        return wps
-
-    def sendGoalPose( self, posestamp ):
-
+    def _send_goal_pose(self, posestamp):
         goal = NavigateToPose.Goal()
         goal.pose = posestamp
+        if not self._wait_for_server(self.nav2_client_pose):
+            return False
+        self.goals_in_flight += 1
+        future = self.nav2_client_pose.send_goal_async(
+            goal, feedback_callback=self._feedback_callback)
+        future.add_done_callback(self._response_callback)
+        return True
 
-        self.get_logger().debug( 'Connecting for action server' )
-        while not self.nav2_client_pose.wait_for_server( timeout_sec=1.0 ):
-            self.get_logger().debug( 'Waiting for action server' )
-        self.get_logger().debug( 'Connected for action server' )
-
-        navi_response = self.nav2_client_pose.send_goal_async( goal, feedback_callback=self.feedbackCallback )
-        navi_response.add_done_callback( self.responseCallback )
-
-    def sendGoalPoses( self, poses ):
-
+    def _send_goal_poses(self, wps):
         goal = NavigateThroughPoses.Goal()
-        goal.poses = poses
+        goal.poses = [self._to_pose_stamped(wp, self.cfg.pose_frame) for wp in wps]
+        if not self._wait_for_server(self.nav2_client_poses):
+            return False
+        self.goals_in_flight += 1
+        future = self.nav2_client_poses.send_goal_async(
+            goal, feedback_callback=self._feedback_callback)
+        future.add_done_callback(self._response_callback)
+        self.next_status_time = self.get_clock().now() + rclpy.duration.Duration(
+            seconds=STATUS_UPDATE_PERIOD_SEC)
+        return True
 
-        self.get_logger().debug( 'Connecting for action server' )
-        while not self.nav2_client_poses.wait_for_server( timeout_sec=1.0 ):
-            self.get_logger().debug( 'Waiting for action server' )
-        self.get_logger().debug( 'Connected for action server' )
+    def _feedback_callback(self, msg):
+        if self.cancel_requested:
+            return
+        remaining = msg.feedback.distance_remaining
+        if self.mode_navi == MODE_TO_POSE:
+            reach = self.cfg.reach_range_to_pose
+            if not self.is_valid_distance_remaining and remaining >= reach:
+                self.is_valid_distance_remaining = True
 
-        navi_response = self.nav2_client_poses.send_goal_async( goal, self.feedbackCallback )
-        navi_response.add_done_callback( self.responseCallback )
-
-        self.timLabelStatusUpdate = self.get_clock().now() + rclpy.duration.Duration(seconds=1.0)
-
-    def feedbackCallback( self, msg ):
-
-        if self.modeNavi == RADIO_ID_TO_POSE:
-            if ( not self.isValidDistanceRemaining ) and \
-                ( msg.feedback.distance_remaining >= self.reach_range_to_pose ):
-                self.isValidDistanceRemaining = True
-
-            if ( self.isGoalAccepted ) and \
-                ( self.isValidDistanceRemaining ) and \
-                ( msg.feedback.distance_remaining < self.reach_range_to_pose ):
+            if (self.is_goal_accepted and self.is_valid_distance_remaining
+                    and remaining < reach):
                 if self.index + 1 < len(self.path.poses):
-                    self.index = self.index + 1
-                    self.isGoalAccepted = False
-                    self.isValidDistanceRemaining = False
-                    self.sendGoalPose( self.path.poses[self.index] )
+                    self.index += 1
+                    self.is_goal_accepted = False
+                    self.is_valid_distance_remaining = False
+                    self._send_goal_pose(self.path.poses[self.index])
         else:
-            if ( not self.isValidDistanceRemaining ) and \
-                ( msg.feedback.distance_remaining >= self.reach_range_through_poses ):
-                self.isValidDistanceRemaining = True
+            reach = self.cfg.reach_range_through_poses
+            if not self.is_valid_distance_remaining and remaining >= reach:
+                self.is_valid_distance_remaining = True
 
-            if ( self.isGoalAccepted ) and \
-                ( self.isValidDistanceRemaining ) and \
-                ( msg.feedback.distance_remaining < self.reach_range_through_poses ):
-                    self.isGoalAccepted = False
-                    self.isValidDistanceRemaining = False
-                    self.poses = self.cutRouteBefore()
-                    poses = self.cutRouteAfter()
-                    self.sendGoalPoses( poses )
+            if (self.is_goal_accepted and self.is_valid_distance_remaining
+                    and remaining < reach):
+                self.is_goal_accepted = False
+                self.is_valid_distance_remaining = False
+                self.poses = self._cut_before()
+                self._send_goal_poses(self._cut_after())
 
-        if self.get_clock().now() > self.timLabelStatusUpdate :
-            self.timLabelStatusUpdate = self.get_clock().now() + rclpy.duration.Duration(seconds=1.0)
-            wps = self.cutRouteBefore()
-            points = [ (wp.pose.position.x, wp.pose.position.y) for wp in wps ]
-            lines = LineString( points )
-            str = f'Distance remaining : {lines.length:.02f} m'
-            self.lblStatus.setText( str )
-            self.get_logger().info( str )
+        if self.get_clock().now() > self.next_status_time:
+            self.next_status_time = self.get_clock().now() + rclpy.duration.Duration(
+                seconds=STATUS_UPDATE_PERIOD_SEC)
+            length = route_length(self._cut_before())
+            self.set_status(f'Distance remaining : {length:.02f} m')
 
-    def responseCallback( self, future ):
+    def _response_callback(self, future):
+        self.goals_in_flight = max(0, self.goals_in_flight - 1)
         navi_handle = future.result()
 
         if not navi_handle.accepted:
-            if self.modeNavi == RADIO_ID_TO_POSE:
-                str = f'Navigate point rejected {self.index + 1}/{len(self.path.poses)}'
+            if self.mode_navi == MODE_TO_POSE:
+                text = f'Navigate point rejected {self.index + 1}/{len(self.path.poses)}'
             else:
-                str = f'Goal with {len(self.path.poses)} poses was rejected!'
-            self.lblStatus.setText( str )
-            self.get_logger().info( str )
+                text = f'Goal with {len(self.path.poses)} poses was rejected!'
+            self.set_status(text)
             return
 
         self.navi_handle = navi_handle
-
-        if self.modeNavi == RADIO_ID_TO_POSE:
-            self.isGoalAccepted = True
-            str = f'Navigating point {self.index + 1}/{len(self.path.poses)}'
+        self.is_goal_accepted = True
+        if self.cancel_requested:
+            navi_handle.cancel_goal_async()
         else:
-            self.isGoalAccepted = True
-            str = f'Navigating with {len(self.path.poses)} goals....'
-        self.lblStatus.setText( str )
-        self.get_logger().info( str )
+            if self.mode_navi == MODE_TO_POSE:
+                text = f'Navigating point {self.index + 1}/{len(self.path.poses)}'
+            else:
+                text = f'Navigating with {len(self.path.poses)} goals....'
+            self.set_status(text)
 
-        navi_result = self.navi_handle.get_result_async()
-        navi_result.add_done_callback( self.resultCallback )
+        navi_result = navi_handle.get_result_async()
+        navi_result.add_done_callback(partial(self._result_callback, navi_handle))
 
-    def resultCallback( self, future ):
-        # sts_result = future.result().status
-        # sts_hundle = self.navi_handle.status
+    def _result_callback(self, handle, future):
+        # A goal replaced by a newer one (preempted) must not touch the state of the new goal.
+        if handle is not self.navi_handle:
+            return
+        status = future.result().status
+        self.get_logger().debug(f'result status {status}, cancelled: {future.cancelled()}')
 
-        if self.modeNavi == RADIO_ID_TO_POSE:
-            status = self.navi_handle.status if self.navi_handle is not None else future.result().status
-        else:
-            status = future.result().status
-
-        self.get_logger().info( f'1 {status}' )
-        self.get_logger().info( f'2 {self.navi_handle.status}' )
-        self.get_logger().info( f'3 {future.result()}' )
-        self.get_logger().info( f'4 cancelled : {future.cancelled()}' )
-
-        if status == action_msgs.msg.GoalStatus.STATUS_SUCCEEDED:
+        goal_status = action_msgs.msg.GoalStatus
+        if status == goal_status.STATUS_CANCELED or (
+                self.cancel_requested and status != goal_status.STATUS_SUCCEEDED):
+            self.navi_handle = None
+            self.set_status('Navigate canceled!')
+        elif status == goal_status.STATUS_SUCCEEDED:
             is_succeeded = False
-            if self.modeNavi == RADIO_ID_TO_POSE:
-                if self.index >= len(self.path.poses) - 1:
+            if self.mode_navi == MODE_TO_POSE:
+                if self.index >= len(self.path.poses) - 1 or self.cancel_requested:
                     is_succeeded = True
                 else:
-                    self.isGoalAccepted = False
-                    self.isValidDistanceRemaining = False
-                    self.sendGoalPose( self.path.poses[self.index] )
+                    self.is_goal_accepted = False
+                    self.is_valid_distance_remaining = False
+                    self._send_goal_pose(self.path.poses[self.index])
             else:
-                self.isGoalAccepted = False
-                self.isValidDistanceRemaining = False
+                self.is_goal_accepted = False
+                self.is_valid_distance_remaining = False
                 is_succeeded = True
 
             if is_succeeded:
                 self.navi_handle = None
-                str = 'Navigate succeeded!'
-                self.lblStatus.setText( str )
-                self.get_logger().info( str )
-        elif ( self.navi_handle.status == action_msgs.msg.GoalStatus.STATUS_CANCELING or \
-                self.navi_handle.status == action_msgs.msg.GoalStatus.STATUS_CANCELED ) and \
-            status == action_msgs.msg.GoalStatus.STATUS_CANCELED:
+                self.set_status('Navigate succeeded!')
+        elif status == goal_status.STATUS_ABORTED:
             self.navi_handle = None
-            str = 'Navigate canceled!'
-            self.lblStatus.setText( str )
-            self.get_logger().info( str )
-        elif self.navi_handle.status == action_msgs.msg.GoalStatus.STATUS_ABORTED and \
-            status == action_msgs.msg.GoalStatus.STATUS_ABORTED:
-            self.navi_handle = None
-            str = 'Navigate aborted!'
-            self.lblStatus.setText( str )
-            self.get_logger().info( str )
+            self.set_status('Navigate aborted!')
 
-        else:
-            pass
-
-    def odomCallback( self, msg ):
+    def _odom_callback(self, msg):
         self.odom = msg
+
+    def shutdown(self):
+        self.nav2_client_pose.destroy()
+        self.nav2_client_poses.destroy()
+        self.destroy_node()

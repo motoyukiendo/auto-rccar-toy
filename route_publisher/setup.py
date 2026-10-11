@@ -1,24 +1,25 @@
-import os
 from glob import glob
+
 from setuptools import find_packages, setup
 
 package_name = 'route_publisher'
 
 setup(
     name=package_name,
-    version='0.1.0',
+    version='0.2.0',
     packages=find_packages(exclude=['test']),
     data_files=[
         ('share/ament_index/resource_index/packages',
             ['resource/' + package_name]),
         ('share/' + package_name, ['package.xml']),
-        (os.path.join('share', package_name, 'launch'), glob(os.path.join('launch', '*'))),
+        ('share/' + package_name + '/config', ['config/route_publisher.yaml']),
+        ('share/' + package_name + '/route', glob('route/*.csv')),
     ],
     install_requires=['setuptools'],
     zip_safe=True,
     maintainer='Motoyuki Endo',
     maintainer_email='endo.motoyuki@gmail.com',
-    description='This package provides a tool to load GNSS route files and send them to Nav2.',
+    description='Route publisher for Nav2 (CUI and PySide6 GUI).',
     license='MIT',
     extras_require={
         'test': [
@@ -27,7 +28,8 @@ setup(
     },
     entry_points={
         'console_scripts': [
-                'route_publisher = route_publisher.route_publisher_main:main',
+            'route_publisher_cui = route_publisher.cui:main',
+            'route_publisher_gui = route_publisher.gui:main',
         ],
     },
 )

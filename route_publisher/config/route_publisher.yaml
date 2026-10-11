@@ -1,0 +1,31 @@
+# route_publisher configuration (used by route_publisher_gui and route_publisher_cui).
+# A relative route_dir is resolved from the package top directory (src/route_publisher).
+# Absolute paths are used as they are.
+
+# Directory of the route csv files offered by FileSelect.
+route_dir: route
+
+use_sim_time: false
+
+frames:
+  utm_frame: utm
+  map_frame: gnss_init
+  pose_frame: map
+
+navigation:
+  # Radius around the current position used to trim the start of the route [m].
+  path_trim_radius: 2.0
+  # TO POSE mode: switch to the next pose when the remaining distance is below this [m].
+  reach_range_to_pose: 1.0
+  # THROUGH POSES mode: send the next poses when the remaining distance is below this [m].
+  reach_range_through_poses: 10.0
+  # Route length sent to Nav2 at once [m]. Negative means unlimited.
+  max_route_distance: 30.0
+  # Wait time for the utm -> map_frame transform at NaviStart [s].
+  tf_timeout_sec: 10.0
+
+topics:
+  route: route
+  odometry: odometry/global
+  navigate_to_pose: navigate_to_pose
+  navigate_through_poses: navigate_through_poses
