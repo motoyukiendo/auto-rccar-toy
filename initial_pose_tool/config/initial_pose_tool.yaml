@@ -1,0 +1,38 @@
+# initial_pose_tool configuration.
+# Relative output paths are resolved from the package top directory (src/initial_pose_tool).
+# Absolute paths are used as they are.
+
+# GNSS origin of the SLAM map [lat, lon, alt] (same as rccar datum).
+datum: [35.362979, 137.193920, 0.0]
+# Map origin in local ENU metres relative to datum [x, y].
+map_origin: [0.0, 0.0]
+
+gnss:
+  topic: /gnss/fix
+  # Require RTK fixed before each GNSS sample.
+  require_rtk_fixed: true
+  # NavSatFix.status.status value meaning RTK fixed (2 = GBAS fix in the ublox driver).
+  rtk_fixed_status: 2
+  fix_timeout_sec: 10.0
+  # Fixes older than this are ignored.
+  fix_max_age_sec: 2.0
+  # Wait after stopping before the single stop GNSS sample is taken.
+  stop_settle_sec: 5.0
+
+motion:
+  distance_m: 0.3
+  forward_speed: 0.1
+  # Minimum straight-line movement required to compute the heading.
+  min_move_m: 0.1
+  # Abort if the target distance is not reached within this time.
+  timeout_sec: 30.0
+  cmd_vel_topic: /cmd_vel
+  cmd_rate_hz: 10.0
+
+output:
+  # true: overwrite yaml_path. false: write <stem>_<timestamp>.yaml into output_dir.
+  overwrite_config: true
+  yaml_path: /home/docker/mnt/rccar_ws/src/auto-rccar-toy/rccar_bringup/config/rccar_initial_pose.yaml
+  # yaml_path: output/rccar_initial_pose.yaml
+  txt_path: output/initial_pose_result.txt
+  output_dir: output
