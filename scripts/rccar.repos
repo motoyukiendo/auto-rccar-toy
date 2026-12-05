@@ -97,3 +97,8 @@ repositories:
     # branch: main
     version: fdf21b036354b97bccf6a0aa9f8bf5f1b6fa0201
 
+  rqt_execution_flow:
+    type: git
+    url: https://github.com/nivednivu1997/rqt_execution_flow.git
+    # branch: main
+    version: 99062e3ff25c21e64c67ea6c8e43e0ced9cdf300
